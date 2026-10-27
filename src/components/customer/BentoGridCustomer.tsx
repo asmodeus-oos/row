@@ -752,7 +752,7 @@ export const BentoGridCustomer: React.FC<BentoGridCustomerProps> = ({
       {/* ========================================================================= */}
       {/* 4. DUAL HERITAGE SWIPERS (FOOD CUISINE & ARTISANAL BEVERAGES)             */}
       {/* ========================================================================= */}
-      <div className="lg:col-span-12 mt-6 space-y-8">
+      <div className="order-4 md:order-4 lg:order-4 col-span-1 md:col-span-2 lg:col-span-12 mt-6 space-y-8">
         {/* Luxury Segmented View Switcher Dock */}
         <div className="flex items-center justify-between flex-wrap gap-4 p-3 sm:p-4 rounded-[32px] bg-[var(--card-white)] shadow-plush">
           <div className="flex items-center gap-3 px-2">
