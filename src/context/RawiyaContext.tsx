@@ -51,10 +51,12 @@ interface RawiyaContextType {
   // Customer Authentication & Account
   currentCustomer: CustomerUser | null;
   customerSignup: (data: { name: string; email: string; phone: string; address?: string; password?: string }) => Promise<{ success: boolean; error?: string }>;
-  customerLogin: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; error?: string }>;
+  customerLogin: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; error?: string; mustSignUp?: boolean }>;
   customerLogout: () => void;
   customerAuthModalOpen: boolean;
   setCustomerAuthModalOpen: (o: boolean) => void;
+  oauthNotice: { name?: string; email?: string; error?: string } | null;
+  clearOAuthNotice: () => void;
 
   // Customer Account Hub (Profile, Addresses, Payments, Rewards, Deliveries)
   customerAccountModalOpen: boolean;
@@ -177,6 +179,8 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Customer Authentication Store (Default null to match SSR initial render)
   const [currentCustomer, setCurrentCustomer] = useState<CustomerUser | null>(null);
   const [customerAuthModalOpen, setCustomerAuthModalOpen] = useState(false);
+  const [oauthNotice, setOauthNotice] = useState<{ name?: string; email?: string; error?: string } | null>(null);
+  const clearOAuthNotice = () => setOauthNotice(null);
 
   // Customer Account Hub (Profile, Addresses, Payments, Rewards, Deliveries)
   const [customerAccountModalOpen, setCustomerAccountModalOpen] = useState(false);
@@ -569,11 +573,77 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })
       .subscribe();
 
+    // 5. Auth State Change Listener (Enforce explicit signup for 3rd-party OAuth)
+    const { data: { subscription: authSubscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!isSubscribed) return;
+      if (event === 'SIGNED_IN' && session?.user) {
+        // Verify customer registration in rawiya_customers
+        const { data: customerRecord } = await supabase
+          .from('rawiya_customers')
+          .select('*')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        if (!customerRecord) {
+          // User authenticated with 3rd-party (Google, GitHub, Apple) but NEVER completed sign up!
+          // Reject login, terminate session immediately
+          await supabase.auth.signOut();
+          try {
+            localStorage.removeItem('rawiya_customer_user');
+          } catch {}
+          setCurrentCustomer(null);
+          setCustomerAuthModalOpen(true);
+          setOauthNotice({
+            name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || '',
+            email: session.user.email || '',
+            error: locale === 'ar'
+              ? 'الحساب غير مسجل في مطعم الراوية. يجب إنشاء حساب أولاً برقم هاتفك المصري لتسجيل الدخول!'
+              : 'Account not registered with Rawiya. You must sign up first with your Egyptian phone number!'
+          });
+          return;
+        }
+
+        // User is properly registered in rawiya_customers
+        const customer: CustomerUser = {
+          id: customerRecord.id,
+          name: customerRecord.name,
+          email: customerRecord.email || session.user.email || '',
+          phone: customerRecord.phone || '',
+          role: 'customer',
+          avatar: session.user.user_metadata?.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
+          savedLoyaltyPoints: customerRecord.loyalty_points ?? 100,
+          loyaltyTier: customerRecord.loyalty_tier || 'bronze',
+          dietaryPreferences: ['halal'],
+          createdAt: customerRecord.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
+          addresses: customerRecord.address ? [
+            {
+              id: 'addr-1',
+              label: locale === 'ar' ? 'العنوان الرئيسي' : 'Registered Address',
+              address: customerRecord.address,
+              governorate: 'cairo',
+              district: locale === 'ar' ? 'القاهرة' : 'Cairo',
+              isDefault: true,
+            }
+          ] : [],
+          paymentMethods: [],
+          loyaltyHistory: [],
+        };
+        setCurrentUser(null);
+        try {
+          localStorage.removeItem('rawiya_admin_user');
+          localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
+        } catch {}
+        setCurrentCustomer(customer);
+        setCurrentSurface('customer');
+      }
+    });
+
     return () => {
       isSubscribed = false;
       supabase.removeChannel(ordersChannel);
+      authSubscription?.unsubscribe();
     };
-  }, []);
+  }, [locale]);
 
   // Real Customer Authentication (Supabase Auth & Session Store)
   const customerSignup = async (data: { name: string; email: string; phone: string; address?: string; password?: string }): Promise<{ success: boolean; error?: string }> => {
@@ -602,8 +672,24 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     }
 
+    const assignedId = authUserId || `cust-${Date.now()}`;
+
+    // Record customer in Supabase database
+    try {
+      await supabase.from('rawiya_customers').upsert({
+        id: assignedId,
+        name: data.name,
+        email: data.email,
+        phone: data.phone,
+        address: data.address || null,
+        loyalty_points: 100,
+        loyalty_tier: 'bronze',
+        updated_at: new Date().toISOString(),
+      });
+    } catch {}
+
     const newCustomer: CustomerUser = {
-      id: authUserId || `cust-${Date.now()}`,
+      id: assignedId,
       name: data.name,
       email: data.email,
       phone: data.phone,
@@ -647,123 +733,113 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { success: true };
   };
 
-  const customerLogin = async (emailOrPhone: string, password?: string): Promise<{ success: boolean; error?: string }> => {
-    if (!emailOrPhone.trim()) return { success: false, error: 'Email or phone required' };
-
-    // Real Supabase Authentication
-    if (emailOrPhone.includes('@') && password) {
-      try {
-        const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-          email: emailOrPhone,
-          password,
-        });
-        if (authErr) {
-          // Seamless Auto-Registration: If user doesn't exist, automatically sign them up
-          if (
-            authErr.message.toLowerCase().includes('invalid login credentials') ||
-            authErr.message.toLowerCase().includes('not found') ||
-            authErr.message.toLowerCase().includes('user not found')
-          ) {
-            const { data: signupData, error: signupErr } = await supabase.auth.signUp({
-              email: emailOrPhone,
-              password,
-              options: {
-                data: {
-                  name: emailOrPhone.split('@')[0],
-                  phone: '',
-                }
-              }
-            });
-            if (!signupErr && signupData?.user) {
-              const customer: CustomerUser = {
-                id: signupData.user.id,
-                name: emailOrPhone.split('@')[0],
-                email: emailOrPhone,
-                phone: '',
-                role: 'customer',
-                avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
-                savedLoyaltyPoints: 100,
-                loyaltyTier: 'bronze',
-                dietaryPreferences: ['halal'],
-                createdAt: new Date().toISOString().split('T')[0],
-                addresses: [],
-                paymentMethods: [],
-                loyaltyHistory: [],
-              };
-              setCurrentUser(null);
-              try {
-                localStorage.removeItem('rawiya_admin_user');
-                localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
-              } catch {}
-              setCurrentCustomer(customer);
-              setCurrentSurface('customer');
-              return { success: true };
-            }
-          }
-          return { success: false, error: authErr.message };
-        }
-        if (authData?.user) {
-          const meta = authData.user.user_metadata || {};
-          const customer: CustomerUser = {
-            id: authData.user.id,
-            name: meta.name || emailOrPhone.split('@')[0],
-            email: authData.user.email || emailOrPhone,
-            phone: meta.phone || '',
-            role: 'customer',
-            avatar: meta.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
-            savedLoyaltyPoints: 100,
-            loyaltyTier: 'bronze',
-            dietaryPreferences: ['halal'],
-            createdAt: authData.user.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
-            addresses: meta.address ? [
-              {
-                id: `addr-1`,
-                label: 'العنوان المسجل',
-                address: meta.address,
-                isDefault: true,
-              }
-            ] : [],
-            paymentMethods: [],
-            loyaltyHistory: [],
-          };
-          setCurrentUser(null);
-          try {
-            localStorage.removeItem('rawiya_admin_user');
-            localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
-          } catch {}
-          setCurrentCustomer(customer);
-          setCurrentSurface('customer');
-          return { success: true };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message };
-      }
+  const customerLogin = async (emailOrPhone: string, password?: string): Promise<{ success: boolean; error?: string; mustSignUp?: boolean }> => {
+    const isAr = locale === 'ar';
+    if (!emailOrPhone.trim()) {
+      return { success: false, error: isAr ? 'يرجى إدخال البريد الإلكتروني أو الهاتف' : 'Email or phone required' };
+    }
+    if (!password) {
+      return { success: false, error: isAr ? 'يرجى إدخال كلمة المرور' : 'Password is required' };
     }
 
-    // Direct phone or guest login without demo data
-    const customer: CustomerUser = {
-      id: `cust-${Date.now()}`,
-      name: emailOrPhone.split('@')[0] || 'Royal Guest',
-      email: emailOrPhone.includes('@') ? emailOrPhone : '',
-      phone: emailOrPhone,
-      role: 'customer',
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
-      savedLoyaltyPoints: 100,
-      loyaltyTier: 'bronze',
-      dietaryPreferences: ['halal'],
-      createdAt: new Date().toISOString().split('T')[0],
-      addresses: [],
-      paymentMethods: [],
-      loyaltyHistory: [],
-    };
-    setCurrentUser(null);
+    let lookupEmail = emailOrPhone.trim();
+
+    // If input is a phone number, lookup registered email in rawiya_customers
+    if (!lookupEmail.includes('@')) {
+      const { data: registeredCust, error: phoneErr } = await supabase
+        .from('rawiya_customers')
+        .select('email')
+        .eq('phone', lookupEmail)
+        .maybeSingle();
+
+      if (phoneErr || !registeredCust?.email) {
+        return {
+          success: false,
+          error: isAr 
+            ? 'رقم الهاتف غير مسجل لدينا. يجب عليك إنشاء حساب أولاً قبل تسجيل الدخول!' 
+            : 'Phone number not found. You must sign up first before signing in!',
+          mustSignUp: true,
+        };
+      }
+      lookupEmail = registeredCust.email;
+    }
+
     try {
-      localStorage.removeItem('rawiya_admin_user');
-      localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
-    } catch {}
-    setCurrentCustomer(customer);
-    setCurrentSurface('customer');
-    return { success: true };
+      const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+        email: lookupEmail,
+        password,
+      });
+
+      if (authErr) {
+        const errMsg = authErr.message.toLowerCase();
+        const isNotFound = 
+          errMsg.includes('invalid login credentials') ||
+          errMsg.includes('not found') ||
+          errMsg.includes('user not found') ||
+          errMsg.includes('invalid credentials');
+
+        if (isNotFound) {
+          return {
+            success: false,
+            error: isAr 
+              ? 'الحساب غير مسجل لدينا. يجب عليك إنشاء حساب أولاً قبل تسجيل الدخول!' 
+              : 'Account not found. You must sign up first before signing in!',
+            mustSignUp: true,
+          };
+        }
+        return { success: false, error: authErr.message };
+      }
+
+      if (authData?.user) {
+        // Fetch registered customer record
+        const { data: custRec } = await supabase
+          .from('rawiya_customers')
+          .select('*')
+          .eq('id', authData.user.id)
+          .maybeSingle();
+
+        const meta = authData.user.user_metadata || {};
+        const customer: CustomerUser = {
+          id: authData.user.id,
+          name: custRec?.name || meta.name || lookupEmail.split('@')[0],
+          email: authData.user.email || lookupEmail,
+          phone: custRec?.phone || meta.phone || '',
+          role: 'customer',
+          avatar: meta.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
+          savedLoyaltyPoints: custRec?.loyalty_points ?? 100,
+          loyaltyTier: custRec?.loyalty_tier || 'bronze',
+          dietaryPreferences: ['halal'],
+          createdAt: authData.user.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
+          addresses: custRec?.address ? [
+            {
+              id: 'addr-1',
+              label: isAr ? 'العنوان المسجل' : 'Registered Address',
+              address: custRec.address,
+              governorate: 'cairo',
+              district: isAr ? 'القاهرة' : 'Cairo',
+              isDefault: true,
+            }
+          ] : [],
+          paymentMethods: [],
+          loyaltyHistory: [],
+        };
+        setCurrentUser(null);
+        try {
+          localStorage.removeItem('rawiya_admin_user');
+          localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
+        } catch {}
+        setCurrentCustomer(customer);
+        setCurrentSurface('customer');
+        return { success: true };
+      }
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+
+    return {
+      success: false,
+      error: isAr ? 'بيانات الدخول غير صحيحة' : 'Invalid login credentials',
+    };
   };
 
   const customerLogout = async () => {
@@ -1322,6 +1398,8 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         customerLogout,
         customerAuthModalOpen,
         setCustomerAuthModalOpen,
+        oauthNotice,
+        clearOAuthNotice,
         customerAccountModalOpen,
         setCustomerAccountModalOpen,
         customerAccountActiveTab,

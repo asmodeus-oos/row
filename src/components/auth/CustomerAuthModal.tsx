@@ -31,7 +31,9 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
     customerSignup, 
     currentCustomer, 
     customerLogout,
-    setAdminAuthModalOpen
+    setAdminAuthModalOpen,
+    oauthNotice,
+    clearOAuthNotice,
   } = useRawiya();
   const isAr = locale === 'ar';
 
@@ -50,6 +52,17 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Handle incoming OAuth notices (e.g. user tried 3rd party without registering first)
+  React.useEffect(() => {
+    if (oauthNotice) {
+      setMode('signup');
+      if (oauthNotice.name) setName(oauthNotice.name);
+      if (oauthNotice.email) setEmail(oauthNotice.email);
+      if (oauthNotice.error) setErrorMsg(oauthNotice.error);
+      clearOAuthNotice();
+    }
+  }, [oauthNotice, clearOAuthNotice]);
 
   if (!isOpen) return null;
 
@@ -72,6 +85,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
       onClose();
     } else {
       setErrorMsg(res.error || (isAr ? 'بيانات الدخول غير صحيحة' : 'Invalid login credentials'));
+      if (res.mustSignUp) {
+        if (loginIdentifier.includes('@')) {
+          setEmail(loginIdentifier);
+        } else if (loginIdentifier.trim()) {
+          setPhone(loginIdentifier);
+        }
+        setMode('signup');
+      }
     }
   };
 
@@ -229,6 +250,19 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
 
             {mode === 'signin' ? (
               <form onSubmit={handleSignIn} className="space-y-4">
+                <div className="p-3 rounded-2xl bg-[var(--secondary-color)]/70 text-center text-xs text-[var(--foreground)]/80 flex items-center justify-between gap-2 border border-[var(--foreground)]/5">
+                  <span className="text-[11px] font-medium">
+                    {isAr ? 'ضيف جديد؟ لا يمكنك تسجيل الدخول دون حساب مسبق.' : 'New guest? You must sign up first before signing in.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setMode('signup'); setErrorMsg(''); }}
+                    className="font-bold underline text-[var(--foreground)] hover:opacity-80 shrink-0 text-xs"
+                  >
+                    {isAr ? 'أنشئ حسابك الآن' : 'Sign Up First'}
+                  </button>
+                </div>
+
                 <div>
                   <label className="text-xs font-bold text-[var(--foreground)]/70 block mb-1.5">
                     {isAr ? 'البريد الإلكتروني أو رقم المحمول' : 'Email or Egyptian Mobile'}
@@ -385,8 +419,10 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
             <div className="space-y-3 pt-2">
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-[var(--foreground)]/10 w-full" />
-                <span className="bg-[var(--card-white)] px-3 text-[10px] font-black text-[var(--foreground)]/40 uppercase tracking-widest absolute">
-                  {isAr ? 'أو المتابعة عبر' : 'OR CONTINUE WITH'}
+                <span className="bg-[var(--card-white)] px-3 text-[10px] font-black text-[var(--foreground)]/50 uppercase tracking-wider text-center absolute">
+                  {mode === 'signin' 
+                    ? (isAr ? 'الدخول بحساب مسجل مسبقاً عبر' : 'SIGN IN (REGISTERED ONLY) VIA')
+                    : (isAr ? 'أو التسجيل السريع عبر' : 'OR QUICK SIGN UP WITH')}
                 </span>
               </div>
 
@@ -436,6 +472,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
                   <span className="font-bold">Apple</span>
                 </button>
               </div>
+
+              {mode === 'signin' && (
+                <p className="text-[10px] text-center text-[var(--foreground)]/50 pt-0.5">
+                  {isAr 
+                    ? 'تنبيه: يتطلب النظام إنشاء حساب أولاً قبل إمكانية تسجيل الدخول بأي وسيلة.' 
+                    : 'Notice: Registration is mandatory before signing in with any method.'}
+                </p>
+              )}
             </div>
 
             {/* Discreet Staff Portal Link */}
