@@ -28,6 +28,7 @@ import {
   DEFAULT_LOYALTY_HISTORY, 
   INITIAL_DEMO_CUSTOMER 
 } from '@/data/rawiyaCustomerMock';
+import { supabase } from '@/lib/supabase';
 
 interface RawiyaContextType {
   // SSR Hydration Mount Status
@@ -417,6 +418,158 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
+
+  // -------------------------------------------------------------
+  // LIVE SUPABASE SYNCHRONIZATION & REALTIME CHANNEL
+  // -------------------------------------------------------------
+  useEffect(() => {
+    let isSubscribed = true;
+
+    // 1. Fetch Live Menu Items from Supabase
+    supabase
+      .from('rawiya_menu_items')
+      .select('*')
+      .then(({ data, error }) => {
+        if (!isSubscribed || error || !data || data.length === 0) return;
+        const mappedMenu: MenuItem[] = data.map((item: any) => ({
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          description: item.description,
+          story: item.story,
+          chefNote: item.chef_notes || item.name,
+          chefNotes: item.chef_notes || item.name,
+          pairingRecommendation: item.pairing_recommendation || item.name,
+          origin: item.origin || { ar: 'مصر', en: 'Egypt' },
+          heritageEra: item.heritage_era || 'Royal Egyptian',
+          price: Number(item.price),
+          category: item.category,
+          image: item.image,
+          calories: item.calories || 0,
+          nutrition: item.nutrition || { calories: item.calories || 0, protein: 20, carbs: 30, fats: 10 },
+          prepTimeMinutes: item.prep_time_minutes || 20,
+          dietary: item.dietary || ['halal'],
+          allergens: item.allergens || [],
+          station: item.station || 'grill',
+          isAvailable: item.is_available ?? true,
+          isChefPick: item.is_chef_pick || false,
+          isChefChoice: item.is_chef_pick || false,
+          rating: Number(item.rating) || 4.9,
+          reviewCount: item.review_count || 100,
+          modifiers: item.modifiers || [],
+          modifierGroups: item.modifiers || [],
+        }));
+        setMenuItems(mappedMenu);
+      });
+
+    // 2. Fetch Live Orders from Supabase
+    supabase
+      .from('rawiya_orders')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .then(({ data, error }) => {
+        if (!isSubscribed || error || !data || data.length === 0) return;
+        const mappedOrders: Order[] = data.map((o: any) => ({
+          id: o.id,
+          orderNo: o.order_no,
+          createdAt: new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: o.status,
+          orderType: o.order_type,
+          items: o.items || [],
+          subtotal: Number(o.subtotal),
+          deliveryFee: Number(o.delivery_fee),
+          vatAmount: Number(o.vat_amount),
+          tip: Number(o.tip),
+          discount: Number(o.discount),
+          total: Number(o.total),
+          customerName: o.customer_name,
+          customerPhone: o.customer_phone,
+          deliveryAddress: o.delivery_address,
+          branchId: o.branch_id,
+          branchName: o.branch_name,
+          estimatedMinutes: o.estimated_minutes,
+          driver: o.driver,
+          paymentMethod: o.payment_method,
+          zatcaInvoiceNo: o.zatca_invoice_no,
+          zatcaQrPayload: o.zatca_qr_payload,
+          pickupCode: o.pickup_code,
+        }));
+        setOrders(mappedOrders);
+        if (mappedOrders.length > 0) {
+          setActiveOrder(mappedOrders[0]);
+        }
+      });
+
+    // 3. Fetch Live Reservations from Supabase
+    supabase
+      .from('rawiya_reservations')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .then(({ data, error }) => {
+        if (!isSubscribed || error || !data || data.length === 0) return;
+        const mappedRes: TableReservation[] = data.map((r: any) => ({
+          id: r.id,
+          branchId: r.branch_id,
+          customerName: r.customer_name,
+          customerPhone: r.customer_phone,
+          guestsCount: r.guests_count,
+          date: r.date,
+          timeSlot: r.time_slot,
+          seatingArea: r.seating_area,
+          status: r.status,
+          specialRequests: r.special_requests,
+        }));
+        setReservations(mappedRes);
+      });
+
+    // 4. Realtime Subscription on rawiya_orders
+    const ordersChannel = supabase
+      .channel('rawiya_orders_live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rawiya_orders' }, (payload) => {
+        if (!isSubscribed) return;
+        if (payload.eventType === 'INSERT') {
+          const o = payload.new as any;
+          const newOrd: Order = {
+            id: o.id,
+            orderNo: o.order_no,
+            createdAt: 'Just now',
+            status: o.status,
+            orderType: o.order_type,
+            items: o.items || [],
+            subtotal: Number(o.subtotal),
+            deliveryFee: Number(o.delivery_fee),
+            vatAmount: Number(o.vat_amount),
+            tip: Number(o.tip),
+            discount: Number(o.discount),
+            total: Number(o.total),
+            customerName: o.customer_name,
+            customerPhone: o.customer_phone,
+            deliveryAddress: o.delivery_address,
+            branchId: o.branch_id,
+            branchName: o.branch_name,
+            estimatedMinutes: o.estimated_minutes,
+            driver: o.driver,
+            paymentMethod: o.payment_method,
+            zatcaInvoiceNo: o.zatca_invoice_no,
+            zatcaQrPayload: o.zatca_qr_payload,
+            pickupCode: o.pickup_code,
+          };
+          setOrders((prev) => [newOrd, ...prev.filter((x) => x.id !== newOrd.id)]);
+        } else if (payload.eventType === 'UPDATE') {
+          const o = payload.new as any;
+          setOrders((prev) => prev.map((x) => (x.id === o.id ? { ...x, status: o.status } : x)));
+          setActiveOrder((prev) => (prev && prev.id === o.id ? { ...prev, status: o.status } : prev));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      isSubscribed = false;
+      supabase.removeChannel(ordersChannel);
+    };
+  }, []);
 
   // Customer Authentication Logic (Mutual Exclusivity: Wipes Admin Session)
   const customerSignup = (data: { name: string; email: string; phone: string; address?: string }): CustomerUser => {
@@ -935,6 +1088,35 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setOrders((prev) => [newOrder, ...prev]);
     setActiveOrder(newOrder);
     setCart([]);
+
+    // Live Supabase Sync (orders)
+    supabase.from('rawiya_orders').insert({
+      id: newOrder.id,
+      order_no: newOrder.orderNo,
+      status: newOrder.status,
+      order_type: newOrder.orderType,
+      items: newOrder.items,
+      subtotal: newOrder.subtotal,
+      delivery_fee: newOrder.deliveryFee,
+      vat_amount: newOrder.vatAmount,
+      tip: newOrder.tip,
+      discount: newOrder.discount,
+      total: newOrder.total,
+      customer_name: newOrder.customerName,
+      customer_phone: newOrder.customerPhone,
+      delivery_address: newOrder.deliveryAddress,
+      branch_id: newOrder.branchId,
+      branch_name: newOrder.branchName,
+      estimated_minutes: newOrder.estimatedMinutes,
+      driver: newOrder.driver,
+      payment_method: newOrder.paymentMethod,
+      zatca_invoice_no: newOrder.zatcaInvoiceNo,
+      zatca_qr_payload: newOrder.zatcaQrPayload,
+      pickup_code: newOrder.pickupCode,
+    }).then(({ error }) => {
+      if (error) console.warn('Supabase order insert notice:', error.message);
+    });
+
     return newOrder;
   };
 
@@ -945,6 +1127,11 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (activeOrder && activeOrder.id === orderId) {
       setActiveOrder((prev) => (prev ? { ...prev, status } : null));
     }
+
+    // Live Supabase Sync (status update)
+    supabase.from('rawiya_orders').update({ status }).eq('id', orderId).then(({ error }) => {
+      if (error) console.warn('Supabase status update notice:', error.message);
+    });
   };
 
   // -------------------------------------------------------------
@@ -957,6 +1144,23 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       status: 'confirmed',
     };
     setReservations((prev) => [newRes, ...prev]);
+
+    // Live Supabase Sync (reservations)
+    supabase.from('rawiya_reservations').insert({
+      id: newRes.id,
+      branch_id: newRes.branchId,
+      customer_name: newRes.customerName,
+      customer_phone: newRes.customerPhone,
+      guests_count: newRes.guestsCount,
+      date: newRes.date,
+      time_slot: newRes.timeSlot,
+      seating_area: newRes.seatingArea,
+      status: newRes.status,
+      special_requests: newRes.specialRequests,
+    }).then(({ error }) => {
+      if (error) console.warn('Supabase reservation insert notice:', error.message);
+    });
+
     return newRes;
   };
 
