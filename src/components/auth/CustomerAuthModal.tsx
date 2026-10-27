@@ -37,8 +37,8 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   
   // Sign In State
-  const [loginIdentifier, setLoginIdentifier] = useState('tarek.shennawy@gmail.com');
-  const [loginPassword, setLoginPassword] = useState('••••••••');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   
   // Sign Up State
   const [name, setName] = useState('');
@@ -52,47 +52,46 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
 
   if (!isOpen) return null;
 
-  const handleSignIn = (e: React.FormEvent) => {
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     setErrorMsg('');
 
-    setTimeout(() => {
-      const ok = customerLogin(loginIdentifier, loginPassword);
-      setIsSubmitting(false);
-      if (ok) {
-        try {
-          confetti({
-            particleCount: 70,
-            spread: 60,
-            origin: { y: 0.6 },
-            colors: ['#000000', '#555555', '#aaaaaa', '#ffffff']
-          });
-        } catch {}
-        onClose();
-      } else {
-        setErrorMsg(isAr ? 'بيانات الدخول غير صحيحة' : 'Invalid login credentials');
-      }
-    }, 400);
+    const res = await customerLogin(loginIdentifier, loginPassword);
+    setIsSubmitting(false);
+    if (res.success) {
+      try {
+        confetti({
+          particleCount: 70,
+          spread: 60,
+          origin: { y: 0.6 },
+          colors: ['#000000', '#555555', '#aaaaaa', '#ffffff']
+        });
+      } catch {}
+      onClose();
+    } else {
+      setErrorMsg(res.error || (isAr ? 'بيانات الدخول غير صحيحة' : 'Invalid login credentials'));
+    }
   };
 
-  const handleSignUp = (e: React.FormEvent) => {
+  const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !email.trim()) {
+    if (!name.trim() || !phone.trim() || !email.trim() || !password.trim()) {
       setErrorMsg(isAr ? 'يرجى استكمال الحقول المطلوبة' : 'Please fill all required fields');
       return;
     }
     setIsSubmitting(true);
     setErrorMsg('');
 
-    setTimeout(() => {
-      customerSignup({
-        name,
-        email,
-        phone,
-        address: address.trim() || undefined
-      });
-      setIsSubmitting(false);
+    const res = await customerSignup({
+      name,
+      email,
+      phone,
+      password,
+      address: address.trim() || undefined
+    });
+    setIsSubmitting(false);
+    if (res.success) {
       try {
         confetti({
           particleCount: 90,
@@ -102,23 +101,9 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
         });
       } catch {}
       onClose();
-    }, 500);
-  };
-
-  const fillQuickDemo = () => {
-    setMode('signin');
-    setLoginIdentifier('tarek.shennawy@gmail.com');
-    setLoginPassword('••••••••');
-    customerLogin('tarek.shennawy@gmail.com');
-    try {
-      confetti({
-        particleCount: 50,
-        spread: 50,
-        origin: { y: 0.6 },
-        colors: ['#000000', '#555555', '#aaaaaa', '#ffffff']
-      });
-    } catch {}
-    onClose();
+    } else {
+      setErrorMsg(res.error || (isAr ? 'تعذر إنشاء الحساب' : 'Failed to create account'));
+    }
   };
 
   return (
@@ -263,17 +248,6 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ isOpen, on
                   <Sparkles className="w-4 h-4" />
                   <span>{isSubmitting ? (isAr ? 'جاري الدخول...' : 'Signing In...') : (isAr ? 'دخول لحسابي' : 'Sign In')}</span>
                 </button>
-
-                {/* Quick Demo Pill */}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={fillQuickDemo}
-                    className="w-full py-2.5 px-4 rounded-full bg-[var(--secondary-color)] hover:bg-[var(--foreground)] hover:text-[var(--card-white)] text-[var(--foreground)] text-xs font-extrabold flex items-center justify-center gap-2 transition"
-                  >
-                    <span>⚡ {isAr ? 'دخول فوري كضيف تجريبي (طارق الشناوي)' : 'One-Click Demo Guest (Tarek El-Shennawy)'}</span>
-                  </button>
-                </div>
               </form>
             ) : (
               <form onSubmit={handleSignUp} className="space-y-4">

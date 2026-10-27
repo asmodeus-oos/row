@@ -39,8 +39,8 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ isOpen, onClose 
 
   // Sign In State
   const [selectedRole, setSelectedRole] = useState<AdminUser['role']>('executive_chef');
-  const [email, setEmail] = useState('chef.mahmoud@rawiya.eg');
-  const [password, setPassword] = useState('••••••••••••');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   // Sign Up State
   const [newStaffName, setNewStaffName] = useState('');
@@ -395,9 +395,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ isOpen, onClose 
                     />
                     <KeyRound className="w-4 h-4 absolute end-4 top-1/2 -translate-y-1/2 text-[var(--foreground)] pointer-events-none" />
                   </div>
-                  <span className="text-[10px] text-[var(--foreground)]/50 block mt-1">
-                    {isAr ? 'كود التجربة المعتمد: RAWIYA2026' : 'Demo authorization key: RAWIYA2026'}
-                  </span>
                 </div>
 
                 <button

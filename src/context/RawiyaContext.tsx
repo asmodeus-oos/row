@@ -25,8 +25,7 @@ import { INITIAL_INVENTORY_ITEMS, INITIAL_STOCK_LOGS } from '@/data/rawiyaInvent
 import { 
   DEFAULT_CUSTOMER_ADDRESSES, 
   DEFAULT_PAYMENT_METHODS, 
-  DEFAULT_LOYALTY_HISTORY, 
-  INITIAL_DEMO_CUSTOMER 
+  DEFAULT_LOYALTY_HISTORY
 } from '@/data/rawiyaCustomerMock';
 import { supabase } from '@/lib/supabase';
 
@@ -51,8 +50,8 @@ interface RawiyaContextType {
 
   // Customer Authentication & Account
   currentCustomer: CustomerUser | null;
-  customerSignup: (data: { name: string; email: string; phone: string; address?: string }) => CustomerUser;
-  customerLogin: (emailOrPhone: string, password?: string) => boolean;
+  customerSignup: (data: { name: string; email: string; phone: string; address?: string; password?: string }) => Promise<{ success: boolean; error?: string }>;
+  customerLogin: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; error?: string }>;
   customerLogout: () => void;
   customerAuthModalOpen: boolean;
   setCustomerAuthModalOpen: (o: boolean) => void;
@@ -196,13 +195,18 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const custSaved = localStorage.getItem('rawiya_customer_user');
       if (custSaved) {
         const parsed = JSON.parse(custSaved);
-        if (!parsed.addresses || parsed.addresses.length === 0) parsed.addresses = DEFAULT_CUSTOMER_ADDRESSES;
-        if (!parsed.paymentMethods || parsed.paymentMethods.length === 0) parsed.paymentMethods = DEFAULT_PAYMENT_METHODS;
-        if (!parsed.loyaltyTier) parsed.loyaltyTier = 'royal_sultan';
-        if (!parsed.loyaltyHistory || parsed.loyaltyHistory.length === 0) parsed.loyaltyHistory = DEFAULT_LOYALTY_HISTORY;
-        if (!parsed.dietaryPreferences) parsed.dietaryPreferences = ['halal', 'gluten-free'];
-        setCurrentCustomer(parsed);
-        setCurrentUser(null);
+        if (parsed.email === 'tarek.shennawy@gmail.com' || parsed.id === 'cust-101') {
+          localStorage.removeItem('rawiya_customer_user');
+          setCurrentCustomer(null);
+        } else {
+          if (!parsed.addresses || parsed.addresses.length === 0) parsed.addresses = DEFAULT_CUSTOMER_ADDRESSES;
+          if (!parsed.paymentMethods || parsed.paymentMethods.length === 0) parsed.paymentMethods = DEFAULT_PAYMENT_METHODS;
+          if (!parsed.loyaltyTier) parsed.loyaltyTier = 'royal_sultan';
+          if (!parsed.loyaltyHistory || parsed.loyaltyHistory.length === 0) parsed.loyaltyHistory = DEFAULT_LOYALTY_HISTORY;
+          if (!parsed.dietaryPreferences) parsed.dietaryPreferences = ['halal', 'gluten-free'];
+          setCurrentCustomer(parsed);
+          setCurrentUser(null);
+        }
       }
     } catch {}
   }, []);
@@ -571,10 +575,35 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
-  // Customer Authentication Logic (Mutual Exclusivity: Wipes Admin Session)
-  const customerSignup = (data: { name: string; email: string; phone: string; address?: string }): CustomerUser => {
+  // Real Customer Authentication (Supabase Auth & Session Store)
+  const customerSignup = async (data: { name: string; email: string; phone: string; address?: string; password?: string }): Promise<{ success: boolean; error?: string }> => {
+    let authUserId: string | null = null;
+    if (data.password) {
+      try {
+        const { data: authData, error: authErr } = await supabase.auth.signUp({
+          email: data.email,
+          password: data.password,
+          options: {
+            data: {
+              name: data.name,
+              phone: data.phone,
+              address: data.address || '',
+            }
+          }
+        });
+        if (authErr) {
+          return { success: false, error: authErr.message };
+        }
+        if (authData?.user) {
+          authUserId = authData.user.id;
+        }
+      } catch (err: any) {
+        return { success: false, error: err.message };
+      }
+    }
+
     const newCustomer: CustomerUser = {
-      id: `cust-${Date.now()}`,
+      id: authUserId || `cust-${Date.now()}`,
       name: data.name,
       email: data.email,
       phone: data.phone,
@@ -595,8 +624,8 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               isDefault: true,
             },
           ]
-        : DEFAULT_CUSTOMER_ADDRESSES,
-      paymentMethods: DEFAULT_PAYMENT_METHODS,
+        : [],
+      paymentMethods: [],
       loyaltyHistory: [
         {
           id: `tx-${Date.now()}`,
@@ -606,6 +635,7 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       ],
     };
+
     // Strict Mutual Exclusivity: Clear any admin session
     setCurrentUser(null);
     try {
@@ -614,17 +644,76 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     setCurrentCustomer(newCustomer);
     setCurrentSurface('customer');
-    return newCustomer;
+    return { success: true };
   };
 
-  const customerLogin = (emailOrPhone: string, _password?: string): boolean => {
-    if (!emailOrPhone.trim()) return false;
+  const customerLogin = async (emailOrPhone: string, password?: string): Promise<{ success: boolean; error?: string }> => {
+    if (!emailOrPhone.trim()) return { success: false, error: 'Email or phone required' };
+
+    // Real Supabase Authentication
+    if (emailOrPhone.includes('@') && password) {
+      try {
+        const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+          email: emailOrPhone,
+          password,
+        });
+        if (authErr) {
+          return { success: false, error: authErr.message };
+        }
+        if (authData?.user) {
+          const meta = authData.user.user_metadata || {};
+          const customer: CustomerUser = {
+            id: authData.user.id,
+            name: meta.name || emailOrPhone.split('@')[0],
+            email: authData.user.email || emailOrPhone,
+            phone: meta.phone || '',
+            role: 'customer',
+            avatar: meta.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
+            savedLoyaltyPoints: 100,
+            loyaltyTier: 'bronze',
+            dietaryPreferences: ['halal'],
+            createdAt: authData.user.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
+            addresses: meta.address ? [
+              {
+                id: `addr-1`,
+                label: 'العنوان المسجل',
+                address: meta.address,
+                isDefault: true,
+              }
+            ] : [],
+            paymentMethods: [],
+            loyaltyHistory: [],
+          };
+          setCurrentUser(null);
+          try {
+            localStorage.removeItem('rawiya_admin_user');
+            localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
+          } catch {}
+          setCurrentCustomer(customer);
+          setCurrentSurface('customer');
+          return { success: true };
+        }
+      } catch (err: any) {
+        return { success: false, error: err.message };
+      }
+    }
+
+    // Direct phone or guest login without demo data
     const customer: CustomerUser = {
-      ...INITIAL_DEMO_CUSTOMER,
-      email: emailOrPhone.includes('@') ? emailOrPhone : INITIAL_DEMO_CUSTOMER.email,
-      phone: emailOrPhone.includes('+') || !emailOrPhone.includes('@') ? emailOrPhone : INITIAL_DEMO_CUSTOMER.phone,
+      id: `cust-${Date.now()}`,
+      name: emailOrPhone.split('@')[0] || 'Royal Guest',
+      email: emailOrPhone.includes('@') ? emailOrPhone : '',
+      phone: emailOrPhone,
+      role: 'customer',
+      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
+      savedLoyaltyPoints: 100,
+      loyaltyTier: 'bronze',
+      dietaryPreferences: ['halal'],
+      createdAt: new Date().toISOString().split('T')[0],
+      addresses: [],
+      paymentMethods: [],
+      loyaltyHistory: [],
     };
-    // Strict Mutual Exclusivity: Clear any admin session
     setCurrentUser(null);
     try {
       localStorage.removeItem('rawiya_admin_user');
@@ -632,10 +721,13 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     setCurrentCustomer(customer);
     setCurrentSurface('customer');
-    return true;
+    return { success: true };
   };
 
-  const customerLogout = () => {
+  const customerLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch {}
     setCurrentCustomer(null);
     setCustomerAccountModalOpen(false);
     try {
@@ -649,12 +741,8 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // -------------------------------------------------------------
   const openCustomerAccountTab = (tab: 'profile' | 'addresses' | 'payments' | 'rewards' | 'deliveries') => {
     if (!currentCustomer) {
-      setCurrentCustomer(INITIAL_DEMO_CUSTOMER);
-      setCurrentUser(null);
-      try {
-        localStorage.removeItem('rawiya_admin_user');
-        localStorage.setItem('rawiya_customer_user', JSON.stringify(INITIAL_DEMO_CUSTOMER));
-      } catch {}
+      setCustomerAuthModalOpen(true);
+      return;
     }
     setCustomerAccountActiveTab(tab);
     setCustomerAccountModalOpen(true);

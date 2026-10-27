@@ -13,8 +13,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
   const { loginAsAdmin, locale } = useRawiya();
   const isAr = locale === 'ar';
 
-  const [email, setEmail] = useState('chef.abdullah@rawiya.sa');
-  const [password, setPassword] = useState('••••••••••••');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [selectedRole, setSelectedRole] = useState<'executive_chef' | 'manager'>('executive_chef');
 
   if (!isOpen) return null;
@@ -56,10 +56,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
         <div className="p-1 rounded-full bg-[var(--secondary-color)] flex items-center">
           <button
             type="button"
-            onClick={() => {
-              setSelectedRole('executive_chef');
-              setEmail('chef.abdullah@rawiya.sa');
-            }}
+            onClick={() => setSelectedRole('executive_chef')}
             className={`flex-1 py-2.5 rounded-full text-xs font-bold transition-all ${
               selectedRole === 'executive_chef'
                 ? 'bg-stone-950 dark:bg-white text-white dark:text-stone-950 shadow-sm'
@@ -70,10 +67,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
           </button>
           <button
             type="button"
-            onClick={() => {
-              setSelectedRole('manager');
-              setEmail('gm.mansour@rawiya.sa');
-            }}
+            onClick={() => setSelectedRole('manager')}
             className={`flex-1 py-2.5 rounded-full text-xs font-bold transition-all ${
               selectedRole === 'manager'
                 ? 'bg-stone-950 dark:bg-white text-white dark:text-stone-950 shadow-sm'
