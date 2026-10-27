@@ -658,6 +658,48 @@ export const RawiyaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           password,
         });
         if (authErr) {
+          // Seamless Auto-Registration: If user doesn't exist, automatically sign them up
+          if (
+            authErr.message.toLowerCase().includes('invalid login credentials') ||
+            authErr.message.toLowerCase().includes('not found') ||
+            authErr.message.toLowerCase().includes('user not found')
+          ) {
+            const { data: signupData, error: signupErr } = await supabase.auth.signUp({
+              email: emailOrPhone,
+              password,
+              options: {
+                data: {
+                  name: emailOrPhone.split('@')[0],
+                  phone: '',
+                }
+              }
+            });
+            if (!signupErr && signupData?.user) {
+              const customer: CustomerUser = {
+                id: signupData.user.id,
+                name: emailOrPhone.split('@')[0],
+                email: emailOrPhone,
+                phone: '',
+                role: 'customer',
+                avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
+                savedLoyaltyPoints: 100,
+                loyaltyTier: 'bronze',
+                dietaryPreferences: ['halal'],
+                createdAt: new Date().toISOString().split('T')[0],
+                addresses: [],
+                paymentMethods: [],
+                loyaltyHistory: [],
+              };
+              setCurrentUser(null);
+              try {
+                localStorage.removeItem('rawiya_admin_user');
+                localStorage.setItem('rawiya_customer_user', JSON.stringify(customer));
+              } catch {}
+              setCurrentCustomer(customer);
+              setCurrentSurface('customer');
+              return { success: true };
+            }
+          }
           return { success: false, error: authErr.message };
         }
         if (authData?.user) {
